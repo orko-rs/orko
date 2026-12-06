@@ -9,7 +9,7 @@
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{parse_macro_input, FnArg, ItemFn, Pat, Type};
+use syn::{ext::IdentExt, parse_macro_input, FnArg, ItemFn, Pat, Type};
 
 /// Turns a (async) function into a tool constructor: `fn name() -> Arc<dyn Tool>`.
 ///
@@ -116,7 +116,7 @@ fn expand(func: ItemFn, desc: Option<String>) -> syn::Result<proc_macro2::TokenS
             ));
         };
         names.push(pi.ident.clone());
-        name_strs.push(pi.ident.to_string());
+        name_strs.push(pi.ident.unraw().to_string());
         types.push((*pt.ty).clone());
     }
 
