@@ -73,7 +73,9 @@ pub struct CompletionChunk {
 ///
 /// `id` and `name` typically arrive once, in the first fragment; `arguments`
 /// is a JSON string streamed in pieces. Consumers accumulate fragments by
-/// `index` until the stream ends, then parse the assembled JSON.
+/// `index` until the stream ends, then parse the assembled JSON. If a provider
+/// reuses an index with a different `id`, [`Agent::invoke`](crate::Agent::invoke)
+/// starts a new call at that index.
 #[derive(Debug, Clone, Default)]
 pub struct ToolCallDelta {
     /// Which concurrent tool call this fragment belongs to.
