@@ -158,6 +158,7 @@ impl<P: Provider> Agent<P> {
             let mut content = String::new();
             let mut refusal = String::new();
             let mut calls: Vec<PendingCall> = Vec::new();
+            let mut active_by_index = Vec::new();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk?;
                 content.push_str(&chunk.content);
@@ -166,16 +167,26 @@ impl<P: Provider> Agent<P> {
                 }
                 for delta in chunk.tool_calls {
                     let i = delta.index as usize;
-                    if calls.len() <= i {
-                        calls.resize_with(i + 1, PendingCall::default);
+                    while active_by_index.len() <= i {
+                        active_by_index.push(calls.len());
+                        calls.push(PendingCall::default());
                     }
+                    let slot = &mut active_by_index[i];
+                    // Providers without indices can reuse a slot across chunks.
+                    // A new id starts a call, and later id-less fragments follow it.
+                    let current = &calls[*slot].id;
+                    if matches!((current, &delta.id), (Some(old), Some(new)) if old != new) {
+                        *slot = calls.len();
+                        calls.push(PendingCall::default());
+                    }
+                    let call = &mut calls[*slot];
                     if delta.id.is_some() {
-                        calls[i].id = delta.id;
+                        call.id = delta.id;
                     }
                     if delta.name.is_some() {
-                        calls[i].name = delta.name;
+                        call.name = delta.name;
                     }
-                    calls[i].arguments.push_str(&delta.arguments);
+                    call.arguments.push_str(&delta.arguments);
                 }
             }
 

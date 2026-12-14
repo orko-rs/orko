@@ -235,6 +235,86 @@ fn invoke_runs_the_tool_call_loop() {
 }
 
 #[test]
+fn invoke_keeps_tool_calls_separate_with_or_without_distinct_indices() {
+    use std::sync::Arc;
+
+    struct Echo(&'static str);
+    impl Tool for Echo {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "echoes the arguments"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        fn call<'a>(
+            &'a self,
+            args: serde_json::Value,
+        ) -> futures::future::BoxFuture<'a, Result<String>> {
+            Box::pin(async move { Ok(args.to_string()) })
+        }
+    }
+
+    struct Scripted {
+        second_index: u32,
+    }
+    impl Provider for Scripted {
+        async fn complete(&self, request: CompletionRequest) -> Result<CompletionStream> {
+            if request.messages.len() == 1 {
+                let chunk = |index, id: Option<&str>, name: Option<&str>, args: &str| {
+                    Ok(CompletionChunk {
+                        tool_calls: vec![ToolCallDelta {
+                            index,
+                            id: id.map(str::to_owned),
+                            name: name.map(str::to_owned),
+                            arguments: args.into(),
+                        }],
+                        ..Default::default()
+                    })
+                };
+                return Ok(Box::pin(futures::stream::iter([
+                    chunk(0, Some("c1"), Some("first"), r#"{"a":1}"#),
+                    chunk(self.second_index, Some("c2"), Some("second"), r#"{"b":"#),
+                    chunk(self.second_index, None, None, "2}"),
+                ])));
+            }
+
+            assert_eq!(
+                &request.messages[1..],
+                &[
+                    Message::assistant(concat!(
+                        r#"[tool_call:c1] first({"a":1})"#,
+                        "\n",
+                        r#"[tool_call:c2] second({"b":2})"#
+                    )),
+                    Message::tool(r#"[first:c1] {"a":1}"#),
+                    Message::tool(r#"[second:c2] {"b":2}"#),
+                ]
+            );
+            Ok(Box::pin(futures::stream::iter([Ok(CompletionChunk {
+                content: "done".into(),
+                ..Default::default()
+            })])))
+        }
+    }
+
+    // Without explicit indices, each chunk's first call gets index 0.
+    for second_index in [1, 0] {
+        let agent = create_agent(Scripted { second_index })
+            .with_tool(Arc::new(Echo("first")))
+            .with_tool(Arc::new(Echo("second")))
+            .build()
+            .unwrap();
+        assert_eq!(
+            futures::executor::block_on(agent.invoke("hi")).unwrap(),
+            "done"
+        );
+    }
+}
+
+#[test]
 fn refusal_only_turn_is_not_an_empty_success() {
     struct Refuser;
     impl Provider for Refuser {
