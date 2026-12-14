@@ -45,3 +45,8 @@ pub fn sum(xs: Vec<i64>) -> i64 {
 pub fn pretty(value: serde_json::Value) -> String {
     value.to_string()
 }
+
+#[tool(desc = "Echo a raw parameter.")]
+pub fn raw_parameter(r#type: String) -> String {
+    r#type
+}

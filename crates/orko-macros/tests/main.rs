@@ -94,3 +94,16 @@ fn bad_args_surface_as_tool_execution() {
     let err = get_weather().call_blocking(json!("nope")).unwrap_err();
     assert!(matches!(err, Error::ToolExecution(_)), "{err}");
 }
+
+#[test]
+fn raw_identifiers_use_unprefixed_argument_names() {
+    let t = raw_parameter();
+    assert_eq!(
+        t.parameters_schema(),
+        json!({"type":"object","properties":{"type":{"type":"string"}},"required":["type"]})
+    );
+    assert_eq!(
+        t.call_blocking(json!({"type":"example"})).unwrap(),
+        "example"
+    );
+}
