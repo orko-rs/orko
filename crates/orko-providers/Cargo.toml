@@ -42,5 +42,7 @@ hyper-rustls = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
 
 [dev-dependencies]
+# 1.9 supports the workspace's Rust 1.82 minimum.
+proptest = { version = "~1.9.0", default-features = false, features = ["std"] }
 futures = { workspace = true, features = ["executor"] }
 tokio = { workspace = true, features = ["rt", "macros"] }
