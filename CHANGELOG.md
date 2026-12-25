@@ -5,6 +5,11 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version bump
 (0.1 to 0.2) can contain breaking changes.
 
+## Unreleased
+
+- The tool macro now uses the `orko` facade by default. When using the core crate directly,
+  set `#[tool(crate = ::orko_core)]`.
+
 ## [0.1.0] - 2026-11-21
 
 First release. It publishes `orko-core`, `orko-macros`, `orko-providers` and

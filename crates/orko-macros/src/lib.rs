@@ -23,10 +23,12 @@ use syn::{ext::IdentExt, parse_macro_input, FnArg, ItemFn, Pat, Type};
 /// `Deserialize` type works as a parameter. The return type must implement
 /// `Display`; `async fn` is supported.
 ///
-/// Expansions name the core crate as `::orko_core`, so it must be a direct
-/// dependency of the calling crate.
+/// By default, generated paths use the `orko` facade. If you depend on the core
+/// and macro crates directly, use `#[tool(crate = ::orko_core)]`. A renamed
+/// facade dependency works the same way, for example `#[tool(crate = ::my_sdk)]`.
 ///
 /// ```
+/// # extern crate orko_core as orko;
 /// # use orko_macros::tool;
 /// #[tool(desc = "Get the weather for a city.")]
 /// fn get_weather(city: String) -> String {
@@ -43,6 +45,7 @@ use syn::{ext::IdentExt, parse_macro_input, FnArg, ItemFn, Pat, Type};
 /// `call_blocking` runs either kind of tool to completion:
 ///
 /// ```
+/// # extern crate orko_core as orko;
 /// # use orko_macros::tool;
 /// #[tool(desc = "Echo text back, asynchronously.")]
 /// async fn echo(text: String) -> String {
@@ -55,42 +58,35 @@ use syn::{ext::IdentExt, parse_macro_input, FnArg, ItemFn, Pat, Type};
 /// ```
 #[proc_macro_attribute]
 pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let desc = match parse_desc(attr) {
-        Ok(desc) => desc,
-        Err(e) => return e.to_compile_error().into(),
-    };
+    let mut desc = None;
+    let mut crate_path = None;
+    let args = syn::meta::parser(|meta| {
+        if meta.path.is_ident("desc") && desc.is_none() {
+            desc = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+        } else if meta.path.is_ident("crate") && crate_path.is_none() {
+            crate_path = Some(meta.value()?.parse::<syn::Path>()?);
+        } else {
+            return Err(meta.error("expected `desc` or `crate`, each at most once"));
+        }
+        Ok(())
+    });
+    parse_macro_input!(attr with args);
     let func = parse_macro_input!(item as ItemFn);
-    expand(func, desc)
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
-/// Parses the optional `desc = "..."` attribute argument for `#[tool]`.
-fn parse_desc(attr: TokenStream) -> syn::Result<Option<String>> {
-    if attr.is_empty() {
-        return Ok(None);
-    }
-    let nv: syn::MetaNameValue = syn::parse(attr)?;
-    if !nv.path.is_ident("desc") {
-        return Err(syn::Error::new_spanned(
-            &nv.path,
-            "#[tool] supports only `desc = \"...\"`",
-        ));
-    }
-    match &nv.value {
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Str(s),
-            ..
-        }) => Ok(Some(s.value())),
-        other => Err(syn::Error::new_spanned(
-            other,
-            "`desc` must be a string literal",
-        )),
-    }
+    expand(
+        func,
+        desc,
+        crate_path.unwrap_or_else(|| syn::parse_quote!(::orko)),
+    )
+    .unwrap_or_else(syn::Error::into_compile_error)
+    .into()
 }
 
 /// Expands a function into an Orko tool definition.
-fn expand(func: ItemFn, desc: Option<String>) -> syn::Result<proc_macro2::TokenStream> {
+fn expand(
+    func: ItemFn,
+    desc: Option<String>,
+    crate_path: syn::Path,
+) -> syn::Result<proc_macro2::TokenStream> {
     let sig = &func.sig;
     if !sig.generics.params.is_empty() || sig.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
@@ -167,16 +163,16 @@ fn expand(func: ItemFn, desc: Option<String>) -> syn::Result<proc_macro2::TokenS
             let _ = args;
             ::std::boxed::Box::pin(async move {
                 let __out = #run;
-                ::orko_core::Result::Ok(::std::string::ToString::to_string(&__out))
+                #crate_path::Result::Ok(::std::string::ToString::to_string(&__out))
             })
         }
     } else {
         quote! {
             ::std::boxed::Box::pin(async move {
                 let mut __args = match args {
-                    ::orko_core::__private::serde_json::Value::Object(map) => map,
+                    #crate_path::__private::serde_json::Value::Object(map) => map,
                     other => {
-                        return ::orko_core::Result::Err(::orko_core::Error::ToolExecution(
+                        return #crate_path::Result::Err(#crate_path::Error::ToolExecution(
                             ::std::format!(
                                 "tool `{}` expects a JSON object of arguments, got: {}",
                                 #tool_name, other,
@@ -185,29 +181,29 @@ fn expand(func: ItemFn, desc: Option<String>) -> syn::Result<proc_macro2::TokenS
                     }
                 };
                 #(
-                    let #names: #types = ::orko_core::__private::serde_json::from_value(
+                    let #names: #types = #crate_path::__private::serde_json::from_value(
                         __args.remove(#name_strs)
-                            .unwrap_or(::orko_core::__private::serde_json::Value::Null),
+                            .unwrap_or(#crate_path::__private::serde_json::Value::Null),
                     )
-                    .map_err(|e| ::orko_core::Error::ToolExecution(::std::format!(
+                    .map_err(|e| #crate_path::Error::ToolExecution(::std::format!(
                         "invalid argument `{}` for tool `{}`: {}",
                         #name_strs, #tool_name, e,
                     )))?;
                 )*
                 let __out = #run;
-                ::orko_core::Result::Ok(::std::string::ToString::to_string(&__out))
+                #crate_path::Result::Ok(::std::string::ToString::to_string(&__out))
             })
         }
     };
 
     Ok(quote! {
         #(#attrs)*
-        #vis fn #ident() -> ::std::sync::Arc<dyn ::orko_core::Tool> {
+        #vis fn #ident() -> ::std::sync::Arc<dyn #crate_path::Tool> {
             #inner
 
             struct __OrkoTool;
 
-            impl ::orko_core::Tool for __OrkoTool {
+            impl #crate_path::Tool for __OrkoTool {
                 fn name(&self) -> &str {
                     #tool_name
                 }
@@ -216,16 +212,16 @@ fn expand(func: ItemFn, desc: Option<String>) -> syn::Result<proc_macro2::TokenS
                     #description
                 }
 
-                fn parameters_schema(&self) -> ::orko_core::__private::serde_json::Value {
-                    ::orko_core::__private::serde_json::from_str(#schema_json)
+                fn parameters_schema(&self) -> #crate_path::__private::serde_json::Value {
+                    #crate_path::__private::serde_json::from_str(#schema_json)
                         .expect("#[tool]-generated schema is valid JSON")
                 }
 
                 fn call<'a>(
                     &'a self,
-                    args: ::orko_core::__private::serde_json::Value,
+                    args: #crate_path::__private::serde_json::Value,
                 ) -> ::std::pin::Pin<::std::boxed::Box<
-                    dyn ::std::future::Future<Output = ::orko_core::Result<::std::string::String>>
+                    dyn ::std::future::Future<Output = #crate_path::Result<::std::string::String>>
                         + ::std::marker::Send
                         + 'a,
                 >> {
