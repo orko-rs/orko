@@ -1,5 +1,7 @@
 //! `#[tool]` test subjects covering every schema and description path.
 
+extern crate orko_core as orko;
+
 use orko_macros::tool;
 
 #[tool(desc = "Get the weather for a city.")]
@@ -12,7 +14,7 @@ pub fn add(a: i64, b: f64) -> f64 {
     a as f64 + b
 }
 
-#[tool(desc = "Say hello.")]
+#[tool(crate = ::orko_core, desc = "Say hello.")]
 pub fn hello() -> String {
     "hello".to_owned()
 }

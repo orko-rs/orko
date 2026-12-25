@@ -2,6 +2,8 @@
 //! Tool subjects live in `fixtures.rs`; calls are driven with
 //! `Tool::call_blocking`, so no async runtime is involved.
 
+extern crate orko_core as orko;
+
 mod fixtures;
 
 use fixtures::*;
