@@ -1,0 +1,11 @@
+error: #[tool] supports only `desc = "..."`
+ --> tests/ui/invalid_attribute_arguments.rs:3:8
+  |
+3 | #[tool(description = "hello")]
+  |        ^^^^^^^^^^^
+
+error: `desc` must be a string literal
+ --> tests/ui/invalid_attribute_arguments.rs:8:15
+  |
+8 | #[tool(desc = 42)]
+  |               ^^
