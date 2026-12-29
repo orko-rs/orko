@@ -36,7 +36,7 @@ http = "1"
 http-body-util = "0.1"
 schemars = "0.8"
 eventsource-stream = "0.2"
-syn = { version = "2", features = ["full"] }
+syn = { version = "3", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
 criterion = "0.5"
