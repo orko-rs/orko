@@ -359,9 +359,9 @@ fn chunk_boundaries_never_change_the_text() {
 #[cfg(feature = "transport-tokio")]
 mod tokio_transport {
     use futures::StreamExt;
-    use orko_providers::{TokioTransport, Transport};
+    use orko_providers::{ByteStream, TokioTransport, Transport};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
 
     #[tokio::test]
@@ -386,6 +386,65 @@ mod tokio_transport {
         assert_eq!(resp.status, 200);
         let body: Vec<u8> = resp.body.map(|b| b.unwrap()).concat().await;
         assert_eq!(body, b"data: [DONE]\n\n");
+    }
+
+    async fn partial_response(t: TokioTransport) -> (ByteStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = socket.read(&mut buf).unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
+                .unwrap();
+            socket
+        });
+        let url = format!("http://{addr}/");
+        let mut response = t.post(&url, &[], Vec::new()).await.unwrap();
+        assert_eq!(response.body.next().await.unwrap().unwrap(), b"a");
+        (response.body, server.join().unwrap())
+    }
+
+    async fn assert_idle_timeout(mut body: ByteStream, idle: Duration) {
+        // Keep the socket open and advance only the runtime clock.
+        tokio::time::pause();
+        let start = tokio::time::Instant::now();
+        let result = tokio::time::timeout(idle + Duration::from_secs(1), body.next())
+            .await
+            .expect("stalled response never timed out");
+        assert!(
+            matches!(result, Some(Err(orko_core::Error::Provider(msg))) if msg.contains("timed out"))
+        );
+        assert!(start.elapsed() >= idle);
+        assert!(body.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn stalled_body_times_out_once() {
+        let t = TokioTransport::new()
+            .unwrap()
+            .with_timeout(Duration::from_secs(5));
+        let (body, _socket) = partial_response(t).await;
+        assert_idle_timeout(body, TokioTransport::DEFAULT_IDLE_TIMEOUT).await;
+    }
+
+    #[tokio::test]
+    async fn each_chunk_restarts_the_idle_timeout() {
+        let idle = Duration::from_secs(10);
+        let t = TokioTransport::new().unwrap().with_idle_timeout(idle);
+        let (mut body, mut socket) = partial_response(t).await;
+        // Read another byte partway through the first idle period.
+        tokio::time::pause();
+        assert!(tokio::time::timeout(Duration::from_secs(7), body.next())
+            .await
+            .is_err());
+        tokio::time::resume();
+        socket.write_all(b"b").unwrap();
+        assert_eq!(body.next().await.unwrap().unwrap(), b"b");
+
+        // The full ten seconds should be available again after that byte.
+        assert_idle_timeout(body, idle).await;
     }
 
     #[tokio::test]

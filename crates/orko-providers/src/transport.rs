@@ -42,7 +42,7 @@ mod tokio_impl {
     use super::{HttpResponse, Transport};
     use bytes::Bytes;
     use futures::future::{self, Either};
-    use futures::Stream;
+    use futures::{stream, Stream, StreamExt};
     use http_body_util::Full;
     use hyper::body::{Body, Incoming};
     use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -65,19 +65,23 @@ mod tokio_impl {
     /// Other runtimes don't need it: implement [`Transport`] for your own client
     /// and pass it to [`OpenAiCompatible::with_transport`](crate::OpenAiCompatible::with_transport).
     ///
-    /// Requests time out after [`TokioTransport::DEFAULT_TIMEOUT`]. Use
-    /// [`TokioTransport::with_timeout`] to change it.
+    /// The response head and each body chunk have separate 60-second timeouts.
+    /// Set them with [`Self::with_timeout`] and [`Self::with_idle_timeout`].
     // INFO: opens a new connection for every request. If handshake latency
     // matters, pass a `Transport` that pools connections.
     #[derive(Clone)]
     pub struct TokioTransport {
         connector: HttpsConnector<HttpConnector>,
         timeout: Duration,
+        idle_timeout: Duration,
     }
 
     impl TokioTransport {
         /// The default request timeout, 60 seconds.
         pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+        /// The default wait for each response body chunk, 60 seconds.
+        pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
         /// Creates the transport and loads the platform's root certificates.
         ///
@@ -94,16 +98,22 @@ mod tokio_impl {
             Ok(Self {
                 connector,
                 timeout: Self::DEFAULT_TIMEOUT,
+                idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
             })
         }
 
         /// Sets the request timeout. It covers connecting, the TLS handshake and
-        /// waiting for the response head. A long streamed body is not cut off.
-        // INFO: there is no timeout between body chunks, so a server that
-        // stops partway through a stream still hangs. Add one in `Driven` if that
-        // happens in practice.
+        /// waiting for the response head. See [`Self::with_idle_timeout`] for the body.
         pub fn with_timeout(mut self, timeout: Duration) -> Self {
             self.timeout = timeout;
+            self
+        }
+
+        /// Limits how long a read can wait for the first or next body chunk.
+        /// Each chunk starts a fresh wait. There is no limit on the total stream
+        /// duration. A stalled body yields [`Error::Provider`] once, then ends.
+        pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
+            self.idle_timeout = timeout;
             self
         }
 
@@ -120,7 +130,7 @@ mod tokio_impl {
                 .call(uri.clone())
                 .await
                 .map_err(err)?;
-            exchange(io, &uri, headers, body).await
+            exchange(io, &uri, headers, body, self.idle_timeout).await
         }
     }
 
@@ -180,6 +190,7 @@ mod tokio_impl {
         uri: &http::Uri,
         headers: &[(String, String)],
         body: Vec<u8>,
+        idle_timeout: Duration,
     ) -> Result<HttpResponse>
     where
         T: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
@@ -215,7 +226,7 @@ mod tokio_impl {
         };
         Ok(HttpResponse {
             status,
-            body: Box::pin(body),
+            body: Box::pin(body.with_idle_timeout(idle_timeout)),
         })
     }
 
@@ -224,6 +235,19 @@ mod tokio_impl {
     struct Driven<C> {
         conn: Option<Pin<Box<C>>>,
         body: Incoming,
+    }
+
+    impl<C: Future<Output = hyper::Result<()>>> Driven<C> {
+        fn with_idle_timeout(self, timeout: Duration) -> impl Stream<Item = Result<Vec<u8>>> {
+            // Keep one deadline across pending polls and skip time spent by the
+            // caller processing the previous chunk.
+            stream::try_unfold(self, move |mut body| async move {
+                let next = tokio::time::timeout(timeout, body.next())
+                    .await
+                    .map_err(|_| err(format_args!("response body timed out after {timeout:?}")))?;
+                Ok(next.transpose()?.map(|data| (data, body)))
+            })
+        }
     }
 
     impl<C: Future<Output = hyper::Result<()>>> Stream for Driven<C> {
