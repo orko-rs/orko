@@ -5,6 +5,13 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version bump
 (0.1 to 0.2) can contain breaking changes.
 
+## [Unreleased]
+
+### Fixed
+
+- `TokioTransport` now times out when a response body stalls. The default
+  wait is 60 seconds per chunk, configurable with `with_idle_timeout`.
+
 ## [0.1.0] - 2026-11-21
 
 First release. It publishes `orko-core`, `orko-macros`, `orko-providers` and
@@ -57,8 +64,6 @@ the `orko` facade.
 
 - `TokioTransport` opens a new connection for every request and only speaks
   HTTP/1.1.
-- The request timeout doesn't cover the time between body chunks, so a
-  stream that stalls partway through can hang.
 - There are no retries. A 429 or 5xx is returned as `Error::Provider`.
 - Tool results go to the model as `user` messages, because `Message` has no
   `tool_call_id` yet.
@@ -69,4 +74,5 @@ the `orko` facade.
 - `orko-graph`, `orko-mcp` and `orko-runtime` are placeholders and are not
   published. Their facade features will return when they have code.
 
+[Unreleased]: https://github.com/orko-rs/orko/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/orko-rs/orko/releases/tag/v0.1.0
